@@ -67,19 +67,53 @@ Para más detalles: [guía operativa](docs/GUIA_OPERATIVA.md), [Proof Engine](do
 | `.env.example` | Plantilla **sin credenciales reales** |
 | `LICENSE` | Licencia MIT |
 
-## Instalación de laboratorio
+## Requisitos y despliegue de laboratorio
 
-Necesitás Docker/Compose y recursos suficientes para los servicios opcionales de análisis. Consultá `docker-compose.yml` y `.env.example` antes de iniciar: varios componentes son opcionales o exigen variables y servicios externos.
+**Antes de clonar o instalar, consultá la [guía de requisitos y despliegue](docs/REQUISITOS_DESPLIEGUE.md)**. Incluye dimensionamiento orientativo, versiones y herramientas necesarias, chequeos de conectividad, limitaciones de laboratorios web, perfiles opcionales y solución de errores.
+
+| Recurso | Núcleo académico (recomendación orientativa) | Con servicios adicionales |
+| --- | --- | --- |
+| Sistema | VM Linux Ubuntu/Debian, **x86_64/amd64**, apta para Docker | Igual |
+| CPU | **4 vCPU** | **8 vCPU o más**, según carga |
+| RAM | **8 GiB** | **16–32 GiB o más**, según servicios |
+| Disco libre | **40 GiB** | **100 GiB o más**, según feeds, modelos y evidencia |
+| Software | Git, Docker Engine y plugin **Docker Compose v2** | Igual |
+| Red | DNS funcional, acceso HTTPS a GitHub, Docker Hub y descargas de dependencias | Igual, con ancho de banda adicional |
+| GPU | No requerida | Opcional para modelos de IA |
+
+Estas cifras son **estimaciones de dimensionamiento para laboratorio, no mínimos medidos ni pruebas de rendimiento**. Los servicios OpenVAS, BloodHound y Ollama son opcionales y tienen requisitos propios.
+
+**Preflight de la VM:**
+
+```bash
+cat /etc/os-release
+uname -m
+free -h
+df -h /
+getent hosts github.com
+curl -I --max-time 10 https://github.com
+git --version
+docker --version
+docker compose version
+docker info
+```
+
+Si falla DNS, Docker o el acceso HTTPS, corregí el problema antes de continuar. En plataformas de laboratorio web puede no existir el daemon de Docker; preferí una VM Linux completa.
+
+**Instalación básica, una vez cumplidos los requisitos:**
 
 ```bash
 git clone https://github.com/farflavio/audit-fabric-tfg.git
 cd audit-fabric-tfg
-cp .env.example .env
-# Completar valores locales seguros en .env (nunca compartirlos ni versionarlos)
-docker compose config
+python3 scripts/init_env.py
+# Revisar .env localmente; no publicarlo
+docker compose config --quiet
+docker compose up --build -d
+docker compose ps
+curl -fsS http://127.0.0.1:8080/api/health
 ```
 
-Para instalar y ejecutar en un laboratorio aislado, revisá previamente los requisitos de recursos, permisos y políticas de autorización. Las credenciales y configuraciones locales deben definirse para cada instalación.
+El puerto predeterminado es `8080` (variable `APP_PORT`). La construcción descarga e instala varias dependencias: puede tardar y requerir bastante memoria, disco y conexión. Los servicios pesados no se activan en el despliegue básico.
 
 ## Evidencia y limitaciones
 
