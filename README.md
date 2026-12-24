@@ -2,15 +2,13 @@
 
 Plataforma de apoyo a auditorías defensivas de seguridad informática: inventario, análisis de evidencias, herramientas de diagnóstico, asistencia de IA, correlación de CVE, gestión de hallazgos e informes.
 
-> **Edición pública para revisión académica.** Este repositorio es una copia independiente del código fuente; no es el repositorio operativo ni el entorno de producción. El código se distribuye para evaluación y aprendizaje en infraestructura propia o expresamente autorizada.
+> **Edición pública para revisión académica.** Código fuente de Audit Fabric destinado a evaluación y aprendizaje en infraestructura propia o expresamente autorizada.
 
 ## Alcance y versión
 
 - Proyecto: Audit Fabric — Trabajo Final de Grado, Universidad Siglo 21.
 - Autor: Flavio Romitti.
-- Origen técnico de esta publicación: commit privado `bb911f090e67009175d851d147eda268211ab35d` (20 de noviembre de 2026).
 - El TFG entregado documenta una **línea base histórica diferente** (`9d961657…`), por lo que el código publicado aquí puede contener mejoras posteriores. No debe interpretarse como evidencia de que esas mejoras integraban las pruebas originales del documento.
-- El historial operativo original, secretos, datos reales, automatizaciones de despliegue y configuración del runner no se publican.
 
 ## Componentes
 
@@ -38,7 +36,7 @@ cp .env.example .env
 docker compose config
 ```
 
-Para instalar y ejecutar en un laboratorio aislado, revisar previamente los requisitos de recursos, permisos y políticas de autorización. Este repositorio **no contiene claves de acceso, conjuntos de datos reales ni servidores de demostración públicos**.
+Para instalar y ejecutar en un laboratorio aislado, revisá previamente los requisitos de recursos, permisos y políticas de autorización. Las credenciales y configuraciones locales deben definirse para cada instalación.
 
 ## Evidencia y limitaciones
 
@@ -48,11 +46,11 @@ Para instalar y ejecutar en un laboratorio aislado, revisar previamente los requ
 - Las pruebas sobre terceros requieren consentimiento y alcance documentado. No usar las herramientas para acceder sin autorización.
 - Los informes y los análisis IA requieren revisión humana; registrar pruebas fallidas y límites de cobertura.
 
-## Seguridad y publicación
+## Uso responsable y alcance
 
-La edición pública excluye los workflows privados de despliegue, los scripts del runner autoalojado, datos de auditorías reales y el historial Git del repositorio operativo. Las credenciales se configuran exclusivamente de forma local.
+Cada instalación requiere configuración propia y pruebas dentro de un entorno expresamente autorizado. El código, sus integraciones y ejemplos no representan autorización para evaluar sistemas de terceros.
 
-La publicación de este código **no constituye una auditoría de seguridad independiente** ni una certificación de todas las herramientas. Las mejoras de producto posteriores a la entrega académica pueden estar sujetas a validación adicional.
+La publicación **no constituye una auditoría de seguridad independiente** ni una certificación de todas las herramientas. Las mejoras de producto posteriores a la entrega académica pueden estar sujetas a validación adicional.
 
 ## Licencia
 
