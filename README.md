@@ -100,6 +100,39 @@ docker info
 
 Si falla DNS, Docker o el acceso HTTPS, corregí el problema antes de continuar. En plataformas de laboratorio web puede no existir el daemon de Docker; preferí una VM Linux completa.
 
+### Scripts incluidos: cuál usar y cuándo
+
+| Archivo | Para qué sirve | Cuándo ejecutarlo |
+| --- | --- | --- |
+| **`install_ubuntu.sh`** | Instalador de Ubuntu/Debian: comprueba archivos, instala paquetes base, intenta instalar Docker Engine y Compose, genera `.env` e inicia el sistema. | **Primera instalación en una VM propia con privilegios de administrador.** Requiere acceso a Internet y permisos para instalar paquetes; el instalador debe validarse para la versión de tu sistema antes de usarlo. |
+| **`startsistema.sh`** | Construye e inicia Audit Fabric con Docker Compose; admite `--ai`, `--openvas` y `--heavy`. | Cuando **Docker y Compose ya funcionan**, para iniciar o reconstruir el sistema. |
+| **`scripts/init_env.py`** | Genera el archivo de configuración local `.env` a partir de `.env.example`, sustituyendo contraseñas y secretos de ejemplo por valores aleatorios. No reemplaza un `.env` existente. | Si necesitás preparar manualmente la configuración; el instalador y `startsistema.sh` ya pueden generarla. |
+| **`scripts/*.sh`** | Adaptadores que utiliza la aplicación para integrar distintas herramientas técnicas. | **No** son el instalador general; se invocan desde los módulos correspondientes. |
+
+**Orden recomendado en una VM nueva:** comprobar sistema y red → instalar Git si no está disponible → **clonar el repositorio** → entrar en su carpeta → elegir **un** método de instalación. El instalador no puede reparar una clonación fallida, porque antes hay que descargarlo.
+
+**Opción A — instalador automático (Ubuntu/Debian compatible, VM administrable):**
+
+```bash
+git clone https://github.com/farflavio/audit-fabric-tfg.git
+cd audit-fabric-tfg
+bash install_ubuntu.sh
+```
+
+El instalador requiere permisos elevados y **modifica la VM**: instala paquetes, configura el repositorio de Docker y pone en marcha servicios. No lo ejecutes en un shell compartido o una plataforma WebIO que no permita Docker, ni sin conocer las restricciones de tu proveedor. El instalador no garantiza compatibilidad con todas las versiones de Debian; si falla su configuración de Docker, utilizá el procedimiento manual oficial indicado en la guía.
+
+**Opción B — Docker ya instalado:**
+
+```bash
+git clone https://github.com/farflavio/audit-fabric-tfg.git
+cd audit-fabric-tfg
+bash startsistema.sh
+```
+
+El segundo método también construye la imagen e inicia el núcleo, pero **no instala Docker**. Para activar opciones adicionales en una VM con recursos suficientes: `bash startsistema.sh --ai` (Ollama), `--openvas` (OpenVAS) o `--heavy` (servicios pesados). `--heavy` consume significativamente más recursos; las opciones dependen de servicios y descargas adicionales. `bash startsistema.sh --help` muestra la ayuda integrada.
+
+> **Si aparece `Could not resolve host: github.com`**, no sigas con `cd`, `.env` ni los scripts: el repositorio no llegó a descargarse. Comprobá DNS con `getent hosts github.com` y HTTPS con `curl -I https://github.com`. Si aparece `docker: command not found`, Docker todavía no está instalado: el arranque manual fallará y primero deberás instalarlo o usar una VM apta. Revisá [diagnóstico de errores](docs/REQUISITOS_DESPLIEGUE.md#4-problemas-frecuentes).
+
 **Instalación básica, una vez cumplidos los requisitos:**
 
 ```bash
