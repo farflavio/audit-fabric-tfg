@@ -105,7 +105,7 @@ Si falla DNS, Docker o el acceso HTTPS, corregí el problema antes de continuar.
 | Archivo | Para qué sirve | Cuándo ejecutarlo |
 | --- | --- | --- |
 | **`install_ubuntu.sh`** | Instalador de Ubuntu/Debian: comprueba archivos, instala paquetes base, intenta instalar Docker Engine y Compose, genera `.env` e inicia el sistema. | **Primera instalación en una VM propia con privilegios de administrador.** Requiere acceso a Internet y permisos para instalar paquetes; el instalador debe validarse para la versión de tu sistema antes de usarlo. |
-| **`startsistema.sh`** | Construye e inicia Audit Fabric con Docker Compose; admite `--ai`, `--openvas` y `--heavy`. | Cuando **Docker y Compose ya funcionan**, para iniciar o reconstruir el sistema. |
+| **`startsistema.sh`** | Construye e inicia Audit Fabric con Docker Compose; admite `--demo`, `--ai`, `--openvas` y `--heavy`. | Cuando **Docker y Compose ya funcionan**, para iniciar o reconstruir el sistema. |
 | **`scripts/init_env.py`** | Genera el archivo de configuración local `.env` a partir de `.env.example`, sustituyendo contraseñas y secretos de ejemplo por valores aleatorios. No reemplaza un `.env` existente. | Si necesitás preparar manualmente la configuración; el instalador y `startsistema.sh` ya pueden generarla. |
 | **`scripts/*.sh`** | Adaptadores que utiliza la aplicación para integrar distintas herramientas técnicas. | **No** son el instalador general; se invocan desde los módulos correspondientes. |
 
@@ -129,9 +129,9 @@ cd audit-fabric-tfg
 bash startsistema.sh
 ```
 
-El segundo método también construye la imagen e inicia el núcleo, pero **no instala Docker**. Para activar opciones adicionales en una VM con recursos suficientes: `bash startsistema.sh --ai` (Ollama), `--openvas` (OpenVAS) o `--heavy` (servicios pesados). `--heavy` consume significativamente más recursos; las opciones dependen de servicios y descargas adicionales. `bash startsistema.sh --help` muestra la ayuda integrada.
+El segundo método también construye la imagen e inicia el núcleo, pero **no instala Docker**. Para activar opciones adicionales en una VM con recursos suficientes: `bash startsistema.sh --demo` (Juice Shop y Nginx de laboratorio), `--ai` (Ollama), `--openvas` (OpenVAS) o `--heavy` (servicios pesados). `--heavy` consume significativamente más recursos; las opciones dependen de servicios y descargas adicionales. `bash startsistema.sh --help` muestra la ayuda integrada.
 
-> **Si aparece `Could not resolve host: github.com`**, no sigas con `cd`, `.env` ni los scripts: el repositorio no llegó a descargarse. Comprobá DNS con `getent hosts github.com` y HTTPS con `curl -I https://github.com`. Si aparece `docker: command not found`, Docker todavía no está instalado: el arranque manual fallará y primero deberás instalarlo o usar una VM apta. Revisá [diagnóstico de errores](docs/REQUISITOS_DESPLIEGUE.md#4-problemas-frecuentes).
+> **Si aparece `Could not resolve host: github.com`**, no sigas con `cd`, `.env` ni los scripts: el repositorio no llegó a descargarse. Comprobá DNS con `getent hosts github.com` y HTTPS con `curl -I https://github.com`. Si aparece `docker: command not found`, Docker todavía no está instalado: el arranque manual fallará y primero deberás instalarlo o usar una VM apta. Revisá [diagnóstico de errores](docs/REQUISITOS_DESPLIEGUE.md#5-problemas-frecuentes).
 
 **Instalación básica, una vez cumplidos los requisitos:**
 
@@ -146,7 +146,35 @@ docker compose ps
 curl -fsS http://127.0.0.1:8080/api/health
 ```
 
-El puerto predeterminado es `8080` (variable `APP_PORT`). La construcción descarga e instala varias dependencias: puede tardar y requerir bastante memoria, disco y conexión. Los servicios pesados no se activan en el despliegue básico.
+El puerto predeterminado es `8080` (variable `APP_PORT`). La construcción descarga e instala varias dependencias: puede tardar y requerir bastante memoria, disco y conexión. El despliegue básico inicia **solo `app` y `db`**. Ni los servicios pesados ni el laboratorio Juice Shop se activan por defecto.
+
+### Servicios iniciados y comprobaciones
+
+| Servicio | Para qué se utiliza | Arranque |
+| --- | --- | --- |
+| `app` (imagen construida desde `Dockerfile.full`) | Audit Fabric: frontend, API, análisis y reportes. Puerto local predeterminado **8080**. | **Básico** |
+| `db` (`postgres:16-alpine`) | Base de datos PostgreSQL persistente del sistema. | **Básico** |
+| `juice-shop` (`bkimminich/juice-shop:v20.3.0`) | Aplicación intencionalmente vulnerable de **laboratorio adicional**. | **Opcional: `demo`** |
+| `juice-demo-proxy` (`nginx:1.27-alpine`) | Proxy interno del laboratorio Juice Shop, **no** el servidor web principal. | **Opcional: `demo`** |
+| OpenVAS, BloodHound, Neo4j y su base | Servicios de análisis complementarios que requieren más recursos. | **Opcional: `heavy`** |
+| Ollama | Modelos locales de IA. | **Opcional: `ai` / `heavy`** |
+
+**Importante para el TFG:** la demostración presentada en el informe académico (apartado 6.5 y Anexo G) utiliza **AltoroJ/Altoro Mutual**, no OWASP Juice Shop. Juice Shop es un entorno adicional para pruebas controladas y no es obligatorio para instalar Audit Fabric.
+
+```bash
+# Qué servicios declara el Compose básico
+docker compose config --services
+
+# Qué contenedores están funcionando
+docker compose ps
+
+# Diagnóstico de la aplicación y base
+docker compose logs --tail=80 app db
+curl -fsS http://127.0.0.1:8080/api/health
+docker compose exec -T db sh -c 'pg_isready -U "$POSTGRES_USER" -d "$POSTGRES_DB"'
+```
+
+Para activar y verificar el laboratorio adicional: `bash startsistema.sh --demo` y luego `docker compose --profile demo ps`. La [guía de despliegue](docs/REQUISITOS_DESPLIEGUE.md#4-qué-se-despliega-y-cómo-verificarlo) explica cada imagen, su función y los comandos de comprobación.
 
 ## Evidencia y limitaciones
 
