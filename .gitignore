@@ -1,0 +1,47 @@
+# Local configuration and credentials
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+# Dependencies and generated files
+node_modules/
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+dist/
+build/
+*.egg-info/
+# Runtime data and archives
+*.log
+*.db
+*.sqlite
+*.sqlite3
+*.zip
+*.tar.gz
+.pytest_cache/
+.DS_Store
+
+# Additional local environments, runtime data and private material
+env/
+logs/
+*.db-wal
+*.db-shm
+*.crt
+*.cer
+*.p12
+*.pfx
+id_rsa
+id_ed25519
+*.bak
+backups/
+*.tmp
+*.swp
+*~
+tmp/
+.cache/
+.mypy_cache/
+.ruff_cache/
+.auditfabric-patch-backups/
+*.bak-*
