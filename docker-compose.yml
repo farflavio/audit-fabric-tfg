@@ -1,0 +1,192 @@
+# AuditFabric — Docker Compose
+# Uso: cp .env.example .env && nano .env && docker compose up --build -d
+# Servicios pesados: docker compose --profile heavy up -d
+
+name: ${COMPOSE_PROJECT_NAME:-auditfabric}
+
+services:
+
+  db:
+    image: postgres:16-alpine
+    container_name: ${AUDITFABRIC_CONTAINER_DB:-auditfabric_db}
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-auditfabric}
+      POSTGRES_USER: ${POSTGRES_USER:-auditfabric}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Configure POSTGRES_PASSWORD en .env}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./postgres/init.sql:/docker-entrypoint-initdb.d/init.sql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-auditfabric}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  app:
+    build:
+      context: .
+      dockerfile: Dockerfile.full
+      args:
+        AUDITFABRIC_BUILD_PROFILE: ${AUDITFABRIC_BUILD_PROFILE:-core}
+    container_name: ${AUDITFABRIC_CONTAINER_APP:-auditfabric_app}
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      POSTGRES_HOST: db
+      OPENVAS_URL: ${OPENVAS_URL:-http://openvas:9392}
+      OPENVAS_PUBLIC_URL: ${OPENVAS_PUBLIC_URL:-http://127.0.0.1:${OPENVAS_PORT:-9392}}
+      OPENVAS_USERNAME: ${OPENVAS_USERNAME:-admin}
+      OPENVAS_PASSWORD: ${OPENVAS_PASSWORD:?Configure OPENVAS_PASSWORD en .env}
+      BLOODHOUND_URL: ${BLOODHOUND_URL:-http://bloodhound:8080}
+      BLOODHOUND_PUBLIC_URL: ${BLOODHOUND_PUBLIC_URL:-http://127.0.0.1:${BLOODHOUND_PORT:-8081}}
+      OLLAMA_API_BASE: ${OLLAMA_API_BASE:-http://ollama:11434/v1}
+      OLLAMA_MODEL: ${OLLAMA_MODEL:-qwen2.5:1.5b}
+      BACKUP_ROOT: ${BACKUP_ROOT:-/app/backups}
+    ports:
+      - "${APP_PORT:-8080}:8000"
+    depends_on:
+      db:
+        condition: service_healthy
+    cap_add:
+      - NET_ADMIN
+      - NET_RAW
+    volumes:
+      - tool_results:/tmp/auditfabric_results
+      - uploads_data:/app/uploads
+      - backup_data:/app/backups
+
+  # Laboratorio de demostración controlado.
+  # Deliberadamente vulnerable; NO publica puertos al host/LAN.
+  # AuditFabric lo alcanza únicamente por la red interna de Docker.
+  juice-shop:
+    image: bkimminich/juice-shop:v20.3.0
+    container_name: auditfabric_demo_juice_shop
+    restart: unless-stopped
+    expose:
+      - "3000"
+  # Reverse proxy HTTP interno para la demo académica.
+  # No publica puertos al host ni a Internet.
+  juice-demo-proxy:
+    image: nginx:1.27-alpine
+    container_name: auditfabric_demo_proxy
+    restart: unless-stopped
+    depends_on:
+      - juice-shop
+    volumes:
+      - ./ops/demo-nginx.conf:/etc/nginx/conf.d/default.conf:ro
+    expose:
+      - "80"
+    networks:
+      default:
+        aliases:
+          - juice-shop.demo.auditfabric.local
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1/ >/dev/null 2>&1 || exit 1"]
+      interval: 10s
+      timeout: 3s
+      retries: 10
+
+  # Servicios opcionales (docker compose --profile heavy up -d)
+  openvas:
+    image: immauss/openvas:latest
+    container_name: ${AUDITFABRIC_CONTAINER_OPENVAS:-auditfabric_openvas}
+    restart: unless-stopped
+    profiles: ["heavy"]
+    environment:
+      USERNAME: ${OPENVAS_USERNAME:-admin}
+      PASSWORD: ${OPENVAS_PASSWORD:?Configure OPENVAS_PASSWORD en .env}
+      QUIET: ${OPENVAS_QUIET:-true}
+      SKIPSYNC: ${OPENVAS_SKIPSYNC:-false}
+    ports:
+      - "${OPENVAS_PORT:-9392}:9392"
+    volumes:
+      - openvas_data:/data
+    shm_size: "2gb"
+    ulimits:
+      nofile:
+        soft: 65536
+        hard: 65536
+
+  bloodhound:
+    image: specterops/bloodhound:latest
+    container_name: ${AUDITFABRIC_CONTAINER_BLOODHOUND:-auditfabric_bloodhound}
+    restart: unless-stopped
+    profiles: ["heavy"]
+    environment:
+      bhe_bind_addr: 0.0.0.0:8080
+      bhe_database_connection: user=${BLOODHOUND_POSTGRES_USER:-bloodhound} password=${BLOODHOUND_POSTGRES_PASSWORD:?Configure BLOODHOUND_POSTGRES_PASSWORD en .env} dbname=${BLOODHOUND_POSTGRES_DB:-bloodhound} host=bloodhound_pg
+      bhe_neo4j_connection: neo4j://${BLOODHOUND_NEO4J_USER:-neo4j}:${BLOODHOUND_NEO4J_PASSWORD:?Configure BLOODHOUND_NEO4J_PASSWORD en .env}@bloodhound_graph:7687/
+      bhe_default_admin_principal_name: ${BLOODHOUND_ADMIN_USER:-admin}
+      bhe_default_admin_password: ${BLOODHOUND_ADMIN_PASSWORD:?Configure BLOODHOUND_ADMIN_PASSWORD en .env}
+      bhe_default_admin_email_address: ${BLOODHOUND_ADMIN_EMAIL:-admin@auditfabric.local}
+      bhe_default_admin_first_name: BloodHound
+      bhe_default_admin_last_name: Admin
+      bhe_recreate_default_admin: ${BLOODHOUND_RECREATE_ADMIN:-false}
+      bhe_graph_driver: neo4j
+      bhe_enable_text_logger: "true"
+    ports:
+      - "${BLOODHOUND_PORT:-8081}:8080"
+    depends_on:
+      bloodhound_pg:
+        condition: service_healthy
+      bloodhound_graph:
+        condition: service_started
+
+  bloodhound_pg:
+    image: postgres:16-alpine
+    container_name: ${AUDITFABRIC_CONTAINER_BLOODHOUND_PG:-auditfabric_bloodhound_pg}
+    restart: unless-stopped
+    profiles: ["heavy"]
+    environment:
+      POSTGRES_DB: ${BLOODHOUND_POSTGRES_DB:-bloodhound}
+      POSTGRES_USER: ${BLOODHOUND_POSTGRES_USER:-bloodhound}
+      POSTGRES_PASSWORD: ${BLOODHOUND_POSTGRES_PASSWORD:?Configure BLOODHOUND_POSTGRES_PASSWORD en .env}
+    volumes:
+      - bloodhound_pg_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${BLOODHOUND_POSTGRES_USER:-bloodhound} -d ${BLOODHOUND_POSTGRES_DB:-bloodhound}"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+
+  bloodhound_graph:
+    image: neo4j:4.4
+    container_name: ${AUDITFABRIC_CONTAINER_BLOODHOUND_GRAPH:-auditfabric_bloodhound_graph}
+    restart: unless-stopped
+    profiles: ["heavy"]
+    environment:
+      NEO4J_AUTH: ${BLOODHOUND_NEO4J_USER:-neo4j}/${BLOODHOUND_NEO4J_PASSWORD:?Configure BLOODHOUND_NEO4J_PASSWORD en .env}
+      NEO4J_dbms_memory_heap_max__size: ${BLOODHOUND_NEO4J_HEAP:-2G}
+    volumes:
+      - bloodhound_graph_data:/data
+
+  ollama:
+    image: ollama/ollama:latest
+    container_name: ${AUDITFABRIC_CONTAINER_OLLAMA:-auditfabric_ollama}
+    restart: unless-stopped
+    profiles: ["ai", "heavy"]
+    environment:
+      OLLAMA_KEEP_ALIVE: ${OLLAMA_KEEP_ALIVE:-24h}
+    ports:
+      - "${OLLAMA_PORT:-11434}:11434"
+    volumes:
+      - ollama_data:/root/.ollama
+
+volumes:
+  pgdata:
+    name: ${AUDITFABRIC_VOLUME_PGDATA:-auditfabric_pgdata}
+  tool_results:
+    name: ${AUDITFABRIC_VOLUME_TOOL_RESULTS:-auditfabric_tool_results}
+  openvas_data:
+    name: ${AUDITFABRIC_VOLUME_OPENVAS_DATA:-auditfabric_openvas_data}
+  bloodhound_pg_data:
+    name: ${AUDITFABRIC_VOLUME_BLOODHOUND_PG_DATA:-auditfabric_bloodhound_pg_data}
+  bloodhound_graph_data:
+    name: ${AUDITFABRIC_VOLUME_BLOODHOUND_GRAPH_DATA:-auditfabric_bloodhound_graph_data}
+  ollama_data:
+    name: ${AUDITFABRIC_VOLUME_OLLAMA_DATA:-auditfabric_ollama_data}
+  uploads_data:
+    name: ${AUDITFABRIC_VOLUME_UPLOADS_DATA:-auditfabric_uploads_data}
+  backup_data:
+    name: ${AUDITFABRIC_VOLUME_BACKUPS:-auditfabric_backups}

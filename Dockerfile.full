@@ -1,0 +1,255 @@
+# =================================================================
+# AuditFabric — Dockerfile EXTENDED v2
+# Frontend React + FastAPI + Suite completa de seguridad + Tor/Proxychains
+# =================================================================
+
+FROM node:20-alpine AS frontend_builder
+WORKDIR /app/frontend
+COPY frontend/package.json ./
+RUN npm install --silent
+COPY frontend/ .
+RUN npm run build
+
+FROM python:3.12-slim
+
+ENV DEBIAN_FRONTEND=noninteractive
+ENV GOPATH=/root/go
+ENV PATH=$PATH:/root/go/bin:/usr/local/go/bin
+ENV TERM=xterm
+ARG AUDITFABRIC_BUILD_PROFILE=core
+
+WORKDIR /app
+
+# ── 1. Sistema base ───────────────────────────────────────────────
+RUN set -eux; \
+    CORE_PACKAGES="gcc g++ make git curl wget unzip \
+    libpq-dev libssl-dev libffi-dev libpcap-dev libsqlite3-dev \
+    libreadline-dev zlib1g-dev libbz2-dev libxml2-dev libxslt1-dev \
+    libnet-ssleay-perl liburi-perl perl \
+    python3-dev \
+    nmap netcat-openbsd dnsutils whois traceroute \
+    iputils-ping net-tools iproute2 tcpdump masscan \
+    hydra medusa john sslscan \
+    jq openssh-client smbclient ldap-utils \
+    proxychains4 tor \
+    ruby ruby-dev \
+    default-jre-headless \
+    golang-go hashcat"; \
+    FULL_ONLY_PACKAGES="cmake"; \
+    apt-get update; \
+    if [ "$AUDITFABRIC_BUILD_PROFILE" = "full" ]; then \
+      apt-get install -y --no-install-recommends $CORE_PACKAGES $FULL_ONLY_PACKAGES; \
+    else \
+      apt-get install -y --no-install-recommends $CORE_PACKAGES; \
+    fi; \
+    rm -rf /var/lib/apt/lists/*
+
+# ── 1b. Cliente PostgreSQL 16 para backup/restore ────────────────
+# Se instala la misma versión mayor que el servidor PostgreSQL para evitar
+# incompatibilidades de pg_dump/pg_restore.
+RUN set -eux; \
+    apt-get update; \
+    apt-get install -y --no-install-recommends ca-certificates curl gnupg; \
+    install -d /usr/share/postgresql-common/pgdg; \
+    curl -fsSL https://www.postgresql.org/media/keys/ACCC4CF8.asc \
+      -o /usr/share/postgresql-common/pgdg/apt.postgresql.org.asc; \
+    . /etc/os-release; \
+    echo "deb [signed-by=/usr/share/postgresql-common/pgdg/apt.postgresql.org.asc] https://apt.postgresql.org/pub/repos/apt ${VERSION_CODENAME}-pgdg main" \
+      > /etc/apt/sources.list.d/pgdg.list; \
+    apt-get update; \
+    apt-get install -y --no-install-recommends postgresql-client-16; \
+    rm -rf /var/lib/apt/lists/*
+
+# ── 2. Configurar Tor y Proxychains ──────────────────────────────
+RUN echo "SOCKSPort 9050" >> /etc/tor/torrc && \
+    echo "ControlPort 9051" >> /etc/tor/torrc && \
+    sed -i 's/socks4 .*/socks5 127.0.0.1 9050/' /etc/proxychains4.conf 2>/dev/null || true && \
+    sed -i 's/^dynamic_chain/#dynamic_chain/' /etc/proxychains4.conf 2>/dev/null || true && \
+    sed -i 's/^#strict_chain/strict_chain/' /etc/proxychains4.conf 2>/dev/null || true
+
+# ── 3. Python requirements ────────────────────────────────────────
+COPY backend/requirements.txt .
+RUN pip install --no-cache-dir -r requirements.txt
+
+RUN pip install --no-cache-dir \
+    dnspython python-whois scapy paramiko \
+    pycryptodome requests beautifulsoup4 \
+    wafw00f arjun impacket ldap3 bloodhound \
+    reportlab weasyprint \
+    semgrep \
+    stem requests[socks] PySocks \
+    shodan 2>/dev/null || true
+
+# ── 4. Nikto ─────────────────────────────────────────────────────
+RUN git clone --depth 1 https://github.com/sullo/nikto /opt/nikto \
+    && ln -sf /opt/nikto/program/nikto.pl /usr/local/bin/nikto \
+    && chmod +x /opt/nikto/program/nikto.pl || true
+
+# ── 5. WhatWeb ────────────────────────────────────────────────────
+RUN git clone --depth 1 https://github.com/urbanadventurer/WhatWeb /opt/whatweb \
+    && ln -sf /opt/whatweb/whatweb /usr/local/bin/whatweb \
+    && chmod +x /opt/whatweb/whatweb || true
+
+# ── 6. SQLMap ─────────────────────────────────────────────────────
+RUN git clone --depth 1 https://github.com/sqlmapproject/sqlmap /opt/sqlmap \
+    && ln -sf /opt/sqlmap/sqlmap.py /usr/local/bin/sqlmap \
+    && chmod +x /opt/sqlmap/sqlmap.py || true
+
+# ── 7. SearchSploit ───────────────────────────────────────────────
+RUN rm -f /usr/local/bin/searchsploit && \
+    git clone --depth 1 https://github.com/exploit-db/exploitdb /opt/exploitdb 2>/dev/null || true; \
+    if wget -q https://raw.githubusercontent.com/offensive-security/exploitdb/master/searchsploit -O /usr/local/bin/searchsploit 2>/dev/null && test -s /usr/local/bin/searchsploit; then \
+      chmod +x /usr/local/bin/searchsploit; \
+    elif test -f /opt/exploitdb/searchsploit; then \
+      ln -sf /opt/exploitdb/searchsploit /usr/local/bin/searchsploit && chmod +x /opt/exploitdb/searchsploit; \
+    else \
+      printf '#!/bin/sh\necho "searchsploit data unavailable in this build" >&2\nexit 127\n' > /usr/local/bin/searchsploit && chmod +x /usr/local/bin/searchsploit; \
+    fi
+
+# ── 8. XSStrike ───────────────────────────────────────────────────
+RUN git clone --depth 1 https://github.com/s0md3v/XSStrike /opt/xsstrike \
+    && pip install --no-cache-dir -r /opt/xsstrike/requirements.txt 2>/dev/null \
+    && printf '#!/bin/bash\npython3 /opt/xsstrike/xsstrike.py "$@"\n' > /usr/local/bin/xsstrike \
+    && chmod +x /usr/local/bin/xsstrike || true
+
+# ── 9. Commix ─────────────────────────────────────────────────────
+RUN git clone --depth 1 https://github.com/commixproject/commix /opt/commix \
+    && ln -sf /opt/commix/commix.py /usr/local/bin/commix \
+    && chmod +x /opt/commix/commix.py || true
+
+# ── 10. Responder ─────────────────────────────────────────────────
+RUN git clone --depth 1 https://github.com/lgandx/Responder /opt/responder \
+    && printf '#!/bin/bash\npython3 /opt/responder/Responder.py "$@"\n' > /usr/local/bin/responder \
+    && chmod +x /usr/local/bin/responder || true
+
+# ── 11. NetExec (CrackMapExec moderno) ───────────────────────────
+RUN pip install --no-cache-dir netexec 2>/dev/null || \
+    pip install --no-cache-dir crackmapexec 2>/dev/null || true
+
+# Reaplicar las versiones base de la app. Algunas herramientas opcionales
+# pueden subir Starlette/Pydantic a versiones incompatibles con FastAPI.
+RUN pip install --no-cache-dir --force-reinstall -r requirements.txt
+
+# ── 12. Evil-WinRM ────────────────────────────────────────────────
+RUN gem install evil-winrm --no-document 2>/dev/null || true
+
+# ── 13. WPScan ────────────────────────────────────────────────────
+RUN gem install wpscan --no-document 2>/dev/null || true
+
+# ── 14. CeWL ──────────────────────────────────────────────────────
+RUN gem install cewl --no-document 2>/dev/null || true
+
+# ── 15. Go tools ──────────────────────────────────────────────────
+RUN set -eux; \
+    install_release_binary() { \
+      repo="$1"; pattern="$2"; bin_name="$3"; \
+      url="$(curl -fsSL "https://api.github.com/repos/${repo}/releases/latest" | jq -r --arg re "$pattern" '.assets[]? | select(.name | test($re; "i")) | .browser_download_url' | head -n1)"; \
+      if [ -z "$url" ] || [ "$url" = "null" ]; then \
+        return 1; \
+      fi; \
+      tmpdir="$(mktemp -d)"; \
+      asset_name="${url##*/}"; \
+      archive="$tmpdir/$asset_name"; \
+      curl -fsSL "$url" -o "$archive"; \
+      mkdir -p "$tmpdir/extract"; \
+      case "$archive" in \
+        *.zip) unzip -q "$archive" -d "$tmpdir/extract" ;; \
+        *.tar.gz|*.tgz) tar -xzf "$archive" -C "$tmpdir/extract" ;; \
+        *.gz) gzip -dc "$archive" > "$tmpdir/extract/$bin_name" ;; \
+        *) cp "$archive" "$tmpdir/extract/$bin_name" ;; \
+      esac; \
+      bin_path="$(find "$tmpdir/extract" -type f | awk -v n="$bin_name" 'BEGIN{IGNORECASE=1} {base=$0; sub(/^.*\//, "", base); if (base == n || base == n ".exe" || base ~ "^" n "([._-].*)?$") { print $0; exit } }')"; \
+      if [ -z "$bin_path" ]; then \
+        bin_path="$(find "$tmpdir/extract" -type f | head -n1)"; \
+      fi; \
+      install -m 0755 "$bin_path" "/usr/local/bin/$bin_name"; \
+      rm -rf "$tmpdir"; \
+    }; \
+    install_release_binary "projectdiscovery/subfinder" 'subfinder.*(linux|Linux).*(amd64|x86_64)' subfinder || go install github.com/projectdiscovery/subfinder/v2/cmd/subfinder@latest 2>/dev/null || true; \
+    install_release_binary "projectdiscovery/httpx" 'httpx.*(linux|Linux).*(amd64|x86_64)' httpx || go install github.com/projectdiscovery/httpx/cmd/httpx@latest 2>/dev/null || true; \
+    (mkdir -p /tmp/nuclei-pin && curl -fsSL https://github.com/projectdiscovery/nuclei/releases/download/v3.3.10/nuclei_3.3.10_linux_amd64.zip -o /tmp/nuclei-pin/nuclei.zip && unzip -q -o /tmp/nuclei-pin/nuclei.zip -d /tmp/nuclei-pin && install -m 0755 /tmp/nuclei-pin/nuclei /usr/local/bin/nuclei && rm -rf /tmp/nuclei-pin) || install_release_binary "projectdiscovery/nuclei" 'nuclei.*(linux|Linux).*(amd64|x86_64).*zip' nuclei || true; \
+    install_release_binary "projectdiscovery/naabu" 'naabu.*(linux|Linux).*(amd64|x86_64)' naabu || go install github.com/projectdiscovery/naabu/v2/cmd/naabu@latest 2>/dev/null || true; \
+    install_release_binary "projectdiscovery/dnsx" 'dnsx.*(linux|Linux).*(amd64|x86_64)' dnsx || go install github.com/projectdiscovery/dnsx/cmd/dnsx@latest 2>/dev/null || true; \
+    install_release_binary "projectdiscovery/katana" 'katana.*(linux|Linux).*(amd64|x86_64)' katana || go install github.com/projectdiscovery/katana/cmd/katana@latest 2>/dev/null || true; \
+    install_release_binary "ffuf/ffuf" 'ffuf.*linux.*amd64' ffuf || go install github.com/ffuf/ffuf/v2@latest 2>/dev/null || true; \
+    install_release_binary "aquasecurity/trivy" 'trivy.*Linux-64bit.*tar.gz' trivy || true; \
+    install_release_binary "gitleaks/gitleaks" 'gitleaks.*linux.*x64.*tar.gz|gitleaks.*linux.*amd64.*tar.gz' gitleaks || true; \
+    install_release_binary "OJ/gobuster" 'gobuster.*linux.*amd64' gobuster || go install github.com/OJ/gobuster/v3@latest 2>/dev/null || true; \
+    install_release_binary "ropnop/kerbrute" 'kerbrute.*(linux|Linux).*(amd64|x86_64)' kerbrute || go install github.com/ropnop/kerbrute@latest 2>/dev/null || true; \
+    install_release_binary "jpillora/chisel" 'chisel.*(linux|Linux).*(amd64|x86_64).*\.gz' chisel || go install github.com/jpillora/chisel@latest 2>/dev/null || true; \
+    install_release_binary "hahwul/dalfox" 'dalfox.*(linux|Linux).*(amd64|x86_64)' dalfox || go install github.com/hahwul/dalfox/v2@latest 2>/dev/null || true
+
+# ── 15b. TLS tooling ──────────────────────────────────────────────
+RUN git clone --depth 1 https://github.com/testssl/testssl.sh /opt/testssl.sh 2>/dev/null || true && \
+    ln -sf /opt/testssl.sh/testssl.sh /usr/local/bin/testssl.sh 2>/dev/null || true && \
+    chmod +x /opt/testssl.sh/testssl.sh 2>/dev/null || true
+
+# ── 15c. OWASP ZAP 2.17.0 (MVP TFG) ───────────────────────────────
+RUN set -eux; \
+    ZAP_VERSION="2.17.0"; \
+    ZAP_ARCHIVE="/tmp/ZAP_${ZAP_VERSION}_Linux.tar.gz"; \
+    curl -fsSL "https://github.com/zaproxy/zaproxy/releases/download/v${ZAP_VERSION}/ZAP_${ZAP_VERSION}_Linux.tar.gz" -o "${ZAP_ARCHIVE}"; \
+    echo "efe799aaa3627db683b43f00c9c210aea0b75c00cc8f0a0f0434d12bb3ddde5a  ${ZAP_ARCHIVE}" | sha256sum -c -; \
+    tar -xzf "${ZAP_ARCHIVE}" -C /opt; \
+    mv "/opt/ZAP_${ZAP_VERSION}" /opt/zap; \
+    ln -sf /opt/zap/zap.sh /usr/local/bin/zap.sh; \
+    chmod +x /opt/zap/zap.sh; \
+    rm -f "${ZAP_ARCHIVE}"
+
+# ── 16. Nuclei templates ──────────────────────────────────────────
+RUN nuclei -update-templates -silent 2>/dev/null || echo "Nuclei templates no se pudieron actualizar durante el build"
+
+# ── 17. LinPEAS ───────────────────────────────────────────────────
+RUN if [ "$AUDITFABRIC_BUILD_PROFILE" = "full" ]; then \
+      mkdir -p /opt/peas && \
+      wget -q https://github.com/carlospolop/PEASS-ng/releases/latest/download/linpeas.sh \
+           -O /opt/peas/linpeas.sh 2>/dev/null || true && \
+      chmod +x /opt/peas/linpeas.sh || true; \
+    else \
+      echo "Perfil core: sin PEASS"; \
+    fi
+
+# ── 18. PayloadsAllTheThings ──────────────────────────────────────
+RUN if [ "$AUDITFABRIC_BUILD_PROFILE" = "full" ]; then \
+      git clone --depth 1 https://github.com/swisskyrepo/PayloadsAllTheThings /opt/payloads || true; \
+    else \
+      echo "Perfil core: sin payload repos"; \
+    fi
+
+# ── 19. Wordlists ─────────────────────────────────────────────────
+RUN mkdir -p /opt/wordlists && \
+    wget -q https://raw.githubusercontent.com/danielmiessler/SecLists/master/Discovery/Web-Content/common.txt \
+         -O /opt/wordlists/common.txt 2>/dev/null || true && \
+    wget -q https://raw.githubusercontent.com/danielmiessler/SecLists/master/Discovery/Web-Content/directory-list-2.3-medium.txt \
+         -O /opt/wordlists/directory-list-medium.txt 2>/dev/null || true && \
+    wget -q https://raw.githubusercontent.com/danielmiessler/SecLists/master/Discovery/DNS/subdomains-top1million-20000.txt \
+         -O /opt/wordlists/subdomains-20k.txt 2>/dev/null || true && \
+    wget -q https://github.com/brannondorsey/naive-hashcat/releases/download/data/rockyou.txt \
+         -O /opt/wordlists/rockyou.txt 2>/dev/null || true
+
+# ── 20. Scripts AuditFabric ───────────────────────────────────────
+COPY scripts/ /opt/scripts/
+RUN chmod +x /opt/scripts/*.sh 2>/dev/null || true
+
+# ── 21. Backend ───────────────────────────────────────────────────
+COPY backend/ .
+
+# ── 22. Frontend ──────────────────────────────────────────────────
+COPY --from=frontend_builder /app/frontend/dist /app/static
+RUN ls -la /app/static/ && echo "✓ Frontend OK"
+
+# ── 23. Verificación ──────────────────────────────────────────────
+RUN echo "=== AuditFabric — Herramientas ===" && \
+    for tool in nmap nikto sqlmap hydra medusa masscan john hashcat sslscan \
+                searchsploit whatweb wafw00f wpscan commix xsstrike testssl.sh trivy gitleaks semgrep \
+                subfinder httpx nuclei ffuf gobuster dnsx katana \
+                kerbrute dalfox chisel proxychains4 tor; do \
+        which $tool > /dev/null 2>&1 && echo "  ✓ $tool" || echo "  ✗ $tool"; \
+    done
+
+# Verificación reproducible de binarios, scripts y núcleo MVP, sin escanear
+# destinos. Un build incompleto debe fallar antes de reemplazar el contenedor.
+RUN python3 /opt/scripts/tool_build_check.py
+
+EXPOSE 8000
+CMD ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8000"]
