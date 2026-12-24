@@ -4,7 +4,7 @@ Esta guía documenta los requisitos del **código publicado**, distinguiendo el 
 
 ## 1. Plataforma de ejecución
 
-| Requisito | Núcleo (app + PostgreSQL + demostración aislada) | Con servicios adicionales |
+| Requisito | Núcleo (app + PostgreSQL) | Con servicios adicionales |
 | --- | --- | --- |
 | Arquitectura | **Linux x86_64 / amd64** recomendada: el Dockerfile descarga varios binarios específicos para Linux amd64 | Linux x86_64 / amd64 |
 | Sistema operativo | VM o servidor Ubuntu/Debian Linux con Docker Engine | Igual, con recursos ampliados |
@@ -115,11 +115,72 @@ El archivo Compose define servicios bajo perfiles opcionales:
 
 - `docker compose --profile ai up -d`: servicio Ollama. El modelo necesita estar disponible, y su descarga/ejecución tiene requisitos propios.
 - `docker compose --profile heavy up -d`: OpenVAS/GVM, BloodHound, Neo4j, base adicional y Ollama. **No utilizar en una VM pequeña**. Requiere configuración, memoria, almacenamiento y revisión de licencias/versiones de dependencias.
-- El laboratorio de demostración incluido utiliza **OWASP Juice Shop** detrás de un proxy interno de Docker. No deben exponerse sus puertos a redes externas.
+- `docker compose --profile demo up -d`: levanta **OWASP Juice Shop** y su proxy **Nginx** como **laboratorio opcional**. No forman parte del núcleo del TFG; no deben exponerse sus puertos a redes externas.
 
 El perfil del **Dockerfile** (`AUDITFABRIC_BUILD_PROFILE=core` o `full`) no es lo mismo que los perfiles Compose `ai` y `heavy`. El perfil `full` incorpora más materiales durante el build y puede exigir más tiempo, RAM y disco.
 
-## 4. Problemas frecuentes
+## 4. Qué se despliega y cómo verificarlo
+
+El comando básico `docker compose up --build -d`, o `bash startsistema.sh`, debe iniciar **solo la aplicación y su base de datos**. No necesita Juice Shop, Nginx, OpenVAS, BloodHound ni Ollama para ese arranque.
+
+| Servicio Compose | Imagen o construcción | Función | ¿Se levanta por defecto? | Comprobación |
+| --- | --- | --- | --- | --- |
+| `db` | `postgres:16-alpine` | PostgreSQL 16: proyectos, usuarios, scans, evidencia y trazabilidad persistida | **Sí** | `docker compose ps db` (healthy); `docker compose exec -T db pg_isready -U auditfabric` si se utiliza el usuario de ejemplo |
+| `app` | `Dockerfile.full` (Python/FastAPI + frontend compilado + herramientas) | Interfaz, API, autenticación, análisis y reportes | **Sí** | `docker compose ps app`; `curl -fsS http://127.0.0.1:8080/api/health` |
+| `juice-shop` | `bkimminich/juice-shop:v20.3.0` | Aplicación intencionalmente vulnerable usada como **objetivo de demostración** | No, perfil `demo` | `docker compose --profile demo ps` |
+| `juice-demo-proxy` | `nginx:1.27-alpine` | Proxy HTTP interno hacia el objetivo Juice Shop; **no es** el servidor web principal de Audit Fabric | No, perfil `demo` | `docker compose --profile demo ps`; `docker compose exec -T app curl -fsS http://juice-demo-proxy/` |
+| `openvas` | `immauss/openvas:latest` | Motor externo opcional de evaluación de vulnerabilidades | No, perfil `heavy` | `docker compose --profile heavy ps openvas`; revisar logs y disponibilidad de feeds |
+| `bloodhound`, `bloodhound_pg`, `bloodhound_graph` | BloodHound + PostgreSQL + Neo4j | Análisis de relaciones de Active Directory en infraestructura autorizada | No, perfil `heavy` | `docker compose --profile heavy ps` y logs de cada servicio |
+| `ollama` | `ollama/ollama:latest` | Proveedor de modelos de IA ejecutados localmente | No, perfiles `ai` o `heavy` | `docker compose --profile ai ps ollama`; verificar modelo descargado |
+
+> **Relación con el TFG:** la demostración final del documento académico se realizó sobre **AltoroJ / Altoro Mutual** (sección 6.5 y Anexo G), no sobre Juice Shop. Juice Shop se ofrece únicamente como un laboratorio adicional opcional para probar la aplicación en una red Docker controlada. **No es necesario instalarlo para reproducir la arquitectura básica del prototipo.**
+
+### Comprobaciones del núcleo, paso a paso
+
+```bash
+# Desde el directorio audit-fabric-tfg
+docker compose config --services
+docker compose ps
+docker compose logs --tail=80 db app
+
+# Estado del servicio principal
+curl -fsS http://127.0.0.1:8080/api/health
+
+# Estado de PostgreSQL usando las variables del propio contenedor
+docker compose exec -T db sh -c 'pg_isready -U "$POSTGRES_USER" -d "$POSTGRES_DB"'
+
+# Acceso al frontend (HTTP 200 esperado si está listo)
+curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8080/
+```
+
+Si `APP_PORT` difiere de 8080, cambiar el puerto de las comprobaciones. **Que el contenedor aparezca como `Up` no significa que la aplicación esté lista**; verificar también la respuesta HTTP, el healthcheck y los logs.
+
+### Laboratorio opcional Juice Shop
+
+```bash
+# Solo si se necesita un objetivo de demostración adicional y autorizado
+bash startsistema.sh --demo
+docker compose --profile demo ps
+docker compose exec -T app curl -fsS http://juice-demo-proxy/
+```
+
+Juice Shop es una aplicación diseñada deliberadamente para contener vulnerabilidades. En el Compose publicado se comunica por una red interna y **no publica puertos al host**. Si `juice-shop` o `nginx` aparecen en una descarga, significa que se está utilizando el perfil de demostración o una versión anterior del Compose: comprobar con `docker compose config --services`, `git status` y `git pull --ff-only` antes de cambiar servicios. Actualizar el repositorio no detiene automáticamente contenedores opcionales que ya estuvieran iniciados.
+
+### Descargas y tiempos
+
+Al desplegar por primera vez, Docker obtiene imágenes desde registros externos y el Dockerfile instala dependencias de distintos repositorios. **Una descarga de PostgreSQL de 119 MB no debería interpretarse como tiempo de instalación del sistema completo**. Si el progreso lleva mucho tiempo, revisar salida a Internet, DNS, velocidad, proxy, MTU y conectividad con Docker Hub. No hay una duración fija garantizada.
+
+### Servicios opcionales y alcance
+
+- **Núcleo académico:** `docker compose up --build -d`.
+- **Laboratorio adicional:** `bash startsistema.sh --demo` o `docker compose --profile demo up -d`.
+- **IA local:** `bash startsistema.sh --ai`.
+- **OpenVAS:** `bash startsistema.sh --openvas`.
+- **Servicios pesados:** `bash startsistema.sh --heavy`.
+
+El TFG considera Nmap, Nuclei y OWASP ZAP como integraciones esenciales, pero su existencia y funcionamiento real deben verificarse dentro del contenedor de aplicación. OpenVAS y BloodHound son componentes opcionales.
+
+## 5. Problemas frecuentes
 
 | Mensaje | Explicación | Qué revisar |
 | --- | --- | --- |
@@ -132,7 +193,7 @@ El perfil del **Dockerfile** (`AUDITFABRIC_BUILD_PROFILE=core` o `full`) no es l
 | `no space left on device` | Disco insuficiente para imágenes/build/feed | `df -h`, uso del almacenamiento Docker |
 | Error en instalación de tool | Dependencia externa u opción no disponible | Logs de compilación y diagnóstico individual |
 
-## 5. Seguridad y uso responsable
+## 6. Seguridad y uso responsable
 
 Las pruebas activas deben limitarse a objetivos propios o expresamente autorizados; la ejecución debe respetar alcance y reglas de compromiso. Nunca subir `.env`, tokens, contraseñas, backups ni resultados reales de terceros. La aplicación requiere revisión adicional antes de usarse fuera de un laboratorio académico.
 
