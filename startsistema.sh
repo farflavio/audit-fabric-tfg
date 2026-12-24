@@ -6,6 +6,7 @@ cd "$(dirname "$0")"
 WITH_OPENVAS=false
 WITH_HEAVY=false
 WITH_AI=false
+WITH_DEMO=false
 
 usage() {
   cat <<'EOF'
@@ -13,6 +14,7 @@ Uso:
   ./startsistema.sh              Levanta AuditFabric core
   ./startsistema.sh --openvas    Levanta AuditFabric + OpenVAS/GVM
   ./startsistema.sh --ai         Levanta AuditFabric + IA local gratuita
+  ./startsistema.sh --demo       Levanta AuditFabric + laboratorio interno Juice Shop
   ./startsistema.sh --heavy      Levanta AuditFabric + servicios pesados
 
 URLs por defecto:
@@ -27,6 +29,7 @@ for arg in "$@"; do
   case "$arg" in
     --openvas) WITH_OPENVAS=true ;;
     --ai) WITH_AI=true ;;
+    --demo) WITH_DEMO=true ;;
     --heavy) WITH_HEAVY=true ;;
     -h|--help) usage; exit 0 ;;
     *) echo "ERROR: opcion desconocida: $arg" >&2; usage; exit 1 ;;
@@ -69,6 +72,11 @@ HOST_IP="${HOST_IP:-127.0.0.1}"
 echo "Levantando AuditFabric en http://127.0.0.1:${APP_PORT}"
 docker compose up --build -d
 
+if [ "$WITH_DEMO" = true ]; then
+  echo "Levantando laboratorio interno OWASP Juice Shop (sin exponer puertos al host)"
+  docker compose --profile demo up -d juice-demo-proxy
+fi
+
 if [ "$WITH_OPENVAS" = true ]; then
   echo "Levantando OpenVAS/GVM en http://${HOST_IP}:${OPENVAS_PORT}"
   docker compose --profile heavy up -d openvas
@@ -95,6 +103,10 @@ echo
 if docker compose ps app | grep -q "Up"; then
   echo "AuditFabric iniciado: http://127.0.0.1:${APP_PORT}"
   echo "AuditFabric LAN: http://${HOST_IP}:${APP_PORT}"
+  if [ "$WITH_DEMO" = true ]; then
+    echo "Laboratorio Juice Shop: docker compose --profile demo ps"
+    echo "Comprobacion desde la app: docker compose exec -T app curl -fsS http://juice-demo-proxy/"
+  fi
   if [ "$WITH_OPENVAS" = true ] || [ "$WITH_HEAVY" = true ]; then
     echo "OpenVAS/GVM: http://${HOST_IP}:${OPENVAS_PORT}"
     echo "OpenVAS puede tardar 10-30 minutos en estar operativo en el primer arranque."
