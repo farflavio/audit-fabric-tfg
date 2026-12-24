@@ -49,6 +49,33 @@ Interpretación:
 
 ## 3. Despliegue de laboratorio
 
+### Scripts de instalación y operación
+
+**`install_ubuntu.sh`** automatiza la primera instalación sobre una VM Ubuntu/Debian compatible: instala paquetes base, intenta instalar Docker y Compose, inicializa el archivo `.env` y ejecuta `docker compose up --build -d`. Requiere privilegios administrativos, conectividad y un sistema que permita correr Docker. Está orientado al entorno Ubuntu y su compatibilidad concreta con Debian debe comprobarse antes de ejecutarlo. Es un script de instalación, **no** una prueba de que la VM cumpla todos los requisitos.
+
+**`startsistema.sh`** está destinado a una VM donde Docker Engine y Compose v2 ya funcionan. Si falta `.env`, lo crea usando `scripts/init_env.py`; luego construye e inicia el sistema. Opciones: `--ai` activa Ollama y descarga el modelo configurado; `--openvas` activa OpenVAS; `--heavy` activa el conjunto opcional pesado. No instala Docker ni repara DNS.
+
+**`scripts/init_env.py`** crea un `.env` local con secretos aleatorios a partir de la plantilla. Nunca sobreescribe una configuración existente. No hace falta ejecutarlo manualmente si utilizás los otros scripts.
+
+#### Instalación por primera vez
+
+Comprobá primero que `getent hosts github.com` y `curl -I https://github.com` funcionen. Si no, solucioná el problema de red **antes** de intentar `git clone`.
+
+```bash
+git clone https://github.com/farflavio/audit-fabric-tfg.git
+cd audit-fabric-tfg
+```
+
+Luego elegí **una de estas dos alternativas**, no las dos juntas:
+
+- **Instalador automático en VM administrable:** `bash install_ubuntu.sh`. Puede instalar paquetes y Docker; se recomienda verificar previamente la compatibilidad del SO y sus repositorios.
+- **Docker ya instalado:** `bash startsistema.sh`. Requiere Docker Engine/Compose funcionales y los permisos correspondientes.
+
+La instalación automática modifica el sistema. No ejecutes scripts con privilegios administrativos sin revisar su contenido y entender qué van a configurar. Para instalación manual de Docker consultá la [documentación oficial de Ubuntu](https://docs.docker.com/engine/install/ubuntu/) o [Debian](https://docs.docker.com/engine/install/debian/).
+
+### Procedimiento manual equivalente
+
+
 Se requiere una VM propia o autorizada. La imagen se **construye localmente**: necesita acceso a imágenes base y a diversos repositorios/descargas. Algunas herramientas opcionales intentan instalarse en el build y pueden quedar no disponibles; comprobar después su estado real en el catálogo.
 
 ```bash
