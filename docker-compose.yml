@@ -1,5 +1,6 @@
 # AuditFabric — Docker Compose
 # Uso: cp .env.example .env && nano .env && docker compose up --build -d
+# Laboratorio opcional: docker compose --profile demo up -d
 # Servicios pesados: docker compose --profile heavy up -d
 
 name: ${COMPOSE_PROJECT_NAME:-auditfabric}
@@ -56,12 +57,13 @@ services:
       - uploads_data:/app/uploads
       - backup_data:/app/backups
 
-  # Laboratorio de demostración controlado.
+  # Laboratorio opcional: no es necesario para la instalación base.
   # Deliberadamente vulnerable; NO publica puertos al host/LAN.
   # AuditFabric lo alcanza únicamente por la red interna de Docker.
   juice-shop:
     image: bkimminich/juice-shop:v20.3.0
     container_name: auditfabric_demo_juice_shop
+    profiles: ["demo"]
     restart: unless-stopped
     expose:
       - "3000"
@@ -70,6 +72,7 @@ services:
   juice-demo-proxy:
     image: nginx:1.27-alpine
     container_name: auditfabric_demo_proxy
+    profiles: ["demo"]
     restart: unless-stopped
     depends_on:
       - juice-shop
